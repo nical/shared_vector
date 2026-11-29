@@ -1606,20 +1606,39 @@ impl<T: core::hash::Hash, A: Allocator> core::hash::Hash for Vector<T, A> {
 }
 
 #[test]
-fn bump_alloc() {
-    use blink_alloc::BlinkAlloc;
+fn custom_allocator() {
+    use core::cell::Cell;
+    use core::alloc::Layout;
 
-    let allocator = BlinkAlloc::new();
+    // A minimal allocator that forwards to the global allocator and counts
+    // the number of live allocations.
+    struct CountingAlloc {
+        live: Cell<usize>,
+    }
+
+    unsafe impl Allocator for CountingAlloc {
+        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            let ptr = Global.allocate(layout)?;
+            self.live.set(self.live.get() + 1);
+            Ok(ptr)
+        }
+
+        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+            self.live.set(self.live.get() - 1);
+            Global.deallocate(ptr, layout);
+        }
+    }
+
+    let allocator = CountingAlloc { live: Cell::new(0) };
 
     {
-        let mut v1: Vector<u32, &BlinkAlloc> = Vector::try_with_capacity_in(4, &allocator).unwrap();
+        let mut v1: Vector<u32, &CountingAlloc> = Vector::try_with_capacity_in(4, &allocator).unwrap();
         v1.push(0);
         v1.push(1);
         v1.push(2);
         assert_eq!(v1.capacity(), 4);
         assert_eq!(v1.as_slice(), &[0, 1, 2]);
 
-        // let mut v2 = crate::vector!(@ &allocator [10, 11]);
         let mut v2 = crate::vector!([10, 11] in &allocator);
         assert_eq!(v2.capacity(), 2);
 
@@ -1641,6 +1660,8 @@ fn bump_alloc() {
         assert_eq!(v1.as_slice(), &[0, 1, 2, 3, 4]);
         assert_eq!(v2.as_slice(), &[10, 11, 12, 13, 14]);
     }
+
+    assert_eq!(allocator.live.get(), 0);
 }
 
 #[test]

@@ -1,4 +1,3 @@
-#![cfg_attr(feature = "nightly", feature(allocator_api))]
 #![doc = include_str!("../README.md")]
 
 mod raw;
@@ -14,9 +13,6 @@ pub use shared::{AtomicSharedVector, RefCountedVector, SharedVector};
 pub use vector::{Vector, RawVector};
 
 pub mod alloc {
-    #[cfg(not(feature = "nightly"))]
-    pub use allocator_api2::alloc::{AllocError, Allocator, Global};
-    #[cfg(feature = "nightly")]
     pub use std::alloc::{AllocError, Allocator, Global};
 }
 

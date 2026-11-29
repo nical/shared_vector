@@ -25,7 +25,7 @@ This allows very cheap conversion between the two:
 - shared to unique: a new allocation is made only if there are multiple handles to the same buffer (the reference count is greather than one).
 - unique to shared: always fast since unique buffers are guaranteed to be sole owners of their buffer.
 
-The generic parameter `A` is the allocator. This crate uses [allocator-api2](https://crates.io/crates/allocator-api2) to polyfill the unstable [allocator_api](https://doc.rust-lang.org/unstable-book/library-features/allocator-api.html) feature. This makes it possible to use custom allocators in stable rust while the feature is still nightly-only.
+The generic parameter `A` is the allocator. The allocator API is provided by the standard library's [`allocator_api`](https://doc.rust-lang.org/std/alloc/trait.Allocator.html) types.
 
 # Use cases
 
