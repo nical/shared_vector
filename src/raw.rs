@@ -377,8 +377,12 @@ pub unsafe fn push_assuming_capacity<T>(data: *mut T, vec: &mut VecHeader, val: 
 }
 
 pub unsafe fn clear<T>(data: *mut T, vec: &mut VecHeader) {
-    drop_items(data, vec.len);
+    // Update the length before dropping the elements: if an element's destructor
+    // panics, the already dropped elements must not remain in the vector's length
+    // or they would be dropped a second time during cleanup.
+    let len = vec.len;
     vec.len = 0;
+    drop_items(data, len);
 }
 
 pub fn assert_ref_count_layout<R>() {

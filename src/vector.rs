@@ -445,6 +445,12 @@ impl<T> RawVector<T> {
         }
 
         unsafe {
+            // Update the length before dropping the elements: if an element's
+            // destructor panics, the elements past `new_len` must not remain in
+            // the vector's length or they would be dropped a second time during
+            // cleanup.
+            self.header.len = new_len as u32;
+
             let mut elt = self.data_ptr().add(new_len);
             let end = self.data_ptr().add(old_len);
             while elt < end {
@@ -452,8 +458,6 @@ impl<T> RawVector<T> {
                 elt = elt.add(1)
             }
         }
-
-        self.header.len = new_len as u32;
     }
 
     #[cold]
@@ -1919,5 +1923,85 @@ fn extend_within_capacity() {
 
     unsafe {
         vector.deallocate(&Global);
+    }
+}
+
+#[test]
+fn truncate_panicking_drop() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    static DROPS: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+    static PANICKED: AtomicBool = AtomicBool::new(false);
+
+    struct Bomb(usize);
+    impl Drop for Bomb {
+        fn drop(&mut self) {
+            DROPS[self.0].fetch_add(1, Ordering::SeqCst);
+            if self.0 == 2 && !PANICKED.swap(true, Ordering::SeqCst) {
+                panic!("drop panic");
+            }
+        }
+    }
+
+    let mut vec = RawVector::new();
+    for id in 0..5 {
+        unsafe {
+            vec.push(&Global, Bomb(id));
+        }
+    }
+
+    let result = catch_unwind(AssertUnwindSafe(|| vec.truncate(2)));
+    assert!(result.is_err());
+    assert_eq!(vec.len(), 2);
+
+    unsafe {
+        vec.deallocate(&Global);
+    }
+
+    for id in 0..5 {
+        assert!(
+            DROPS[id].load(Ordering::SeqCst) <= 1,
+            "element {id} was dropped more than once"
+        );
+    }
+    assert_eq!(DROPS[0].load(Ordering::SeqCst), 1);
+    assert_eq!(DROPS[1].load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn clear_panicking_drop() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    static DROPS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+    static PANICKED: AtomicBool = AtomicBool::new(false);
+
+    struct Bomb(usize);
+    impl Drop for Bomb {
+        fn drop(&mut self) {
+            DROPS[self.0].fetch_add(1, Ordering::SeqCst);
+            if self.0 == 1 && !PANICKED.swap(true, Ordering::SeqCst) {
+                panic!("drop panic");
+            }
+        }
+    }
+
+    let mut vec = Vector::new();
+    for id in 0..3 {
+        vec.push(Bomb(id));
+    }
+
+    let result = catch_unwind(AssertUnwindSafe(|| vec.clear()));
+    assert!(result.is_err());
+    assert_eq!(vec.len(), 0);
+
+    drop(vec);
+
+    for id in 0..3 {
+        assert!(
+            DROPS[id].load(Ordering::SeqCst) <= 1,
+            "element {id} was dropped more than once"
+        );
     }
 }
