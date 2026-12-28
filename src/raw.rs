@@ -7,7 +7,7 @@ use core::mem;
 use core::ptr::{self, NonNull};
 use core::sync::atomic::{
     AtomicI32,
-    Ordering::{Relaxed, Release},
+    Ordering::{Acquire, Relaxed, Release},
 };
 
 pub use crate::alloc::{AllocError, Allocator};
@@ -142,7 +142,10 @@ unsafe impl RefCount for AtomicRefCount {
 
     #[inline]
     fn get(&self) -> i32 {
-        self.0.load(Relaxed)
+        // Acquire ordering pairs with the Release in `release_ref`: when this returns 1,
+        // everything other threads did through the references they dropped happens before
+        // the caller mutates the buffer.
+        self.0.load(Acquire)
     }
 }
 
