@@ -1147,3 +1147,24 @@ fn empty_vector_of_over_aligned_items() {
     assert!(b.as_slice().is_empty());
     assert_eq!(b.as_slice().as_ptr() as usize % 64, 0);
 }
+
+#[test]
+fn unique_after_drop_on_another_thread() {
+    // Writing in place after the last other reference is gone must happen after that
+    // reference's reads. Miri reports a data race if `is_unique` doesn't ensure it.
+    let mut a: AtomicSharedVector<u32> = AtomicSharedVector::from_slice(&[1, 2, 3]);
+    let ptr = a.data_ptr();
+    let b = a.new_ref();
+
+    let thread = std::thread::spawn(move || assert_eq!(b.as_slice(), &[1, 2, 3]));
+
+    while !a.is_unique() {
+        std::thread::yield_now();
+    }
+
+    a.as_mut_slice()[0] = 10;
+    assert_eq!(a.as_slice(), &[10, 2, 3]);
+    assert_eq!(a.data_ptr(), ptr);
+
+    thread.join().unwrap();
+}
