@@ -739,9 +739,13 @@ impl<T, R: RefCount, A: Allocator> Drop for RefCountedVector<T, R, A> {
 }
 
 
-unsafe impl<T: Send + Sync, A: Allocator + Send> Send for AtomicSharedVector<T, A> {}
+// The allocator is stored in the buffer, next to the items, so it needs the same bounds
+// as them: references on several threads use the same allocator, and the last one to go
+// away drops it, whichever thread it is on. `Arc` only needs `A: Send` because each `Arc`
+// has its own allocator.
+unsafe impl<T: Send + Sync, A: Allocator + Send + Sync> Send for AtomicSharedVector<T, A> {}
 
-unsafe impl<T: Send + Sync, A: Allocator + Sync> Sync for AtomicSharedVector<T, A> {}
+unsafe impl<T: Send + Sync, A: Allocator + Send + Sync> Sync for AtomicSharedVector<T, A> {}
 
 impl<T, R: RefCount, A: Allocator> Clone for RefCountedVector<T, R, A> {
     fn clone(&self) -> Self {
@@ -1167,4 +1171,49 @@ fn unique_after_drop_on_another_thread() {
     assert_eq!(a.data_ptr(), ptr);
 
     thread.join().unwrap();
+}
+
+#[test]
+fn thread_safety_depends_on_the_allocator() {
+    use core::cell::Cell;
+    use core::marker::PhantomData;
+    use std::sync::MutexGuard;
+
+    struct Alloc<M>(#[allow(dead_code)] PhantomData<M>);
+
+    unsafe impl<M> Allocator for Alloc<M> {
+        fn allocate(&self, layout: core::alloc::Layout) -> Result<NonNull<[u8]>, AllocError> {
+            Global.allocate(layout)
+        }
+        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: core::alloc::Layout) {
+            Global.deallocate(ptr, layout)
+        }
+    }
+
+    // Inherent constants are picked over the trait's when their bounds are met.
+    trait NotThreadSafe {
+        const SEND: bool = false;
+        const SYNC: bool = false;
+    }
+    impl<T> NotThreadSafe for T {}
+    struct Check<T>(#[allow(dead_code)] T);
+    impl<T: Send> Check<T> {
+        const SEND: bool = true;
+    }
+    impl<T: Sync> Check<T> {
+        const SYNC: bool = true;
+    }
+
+    type Vector<M> = Check<AtomicSharedVector<u32, Alloc<M>>>;
+
+    assert!(Vector::<u32>::SEND && Vector::<u32>::SYNC);
+
+    // `Cell` is `Send` but not `Sync`.
+    assert!(Check::<Alloc<Cell<u32>>>::SEND && !Check::<Alloc<Cell<u32>>>::SYNC);
+    assert!(!Vector::<Cell<u32>>::SEND && !Vector::<Cell<u32>>::SYNC);
+
+    // `MutexGuard` is `Sync` but not `Send`.
+    type Guard = MutexGuard<'static, u32>;
+    assert!(!Check::<Alloc<Guard>>::SEND && Check::<Alloc<Guard>>::SYNC);
+    assert!(!Vector::<Guard>::SEND && !Vector::<Guard>::SYNC);
 }
